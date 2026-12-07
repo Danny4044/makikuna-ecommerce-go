@@ -1,28 +1,34 @@
-package carrito
+package carrito_test
 
-import "testing"
+import (
+	"errors"
+	"testing"
 
-func TestCalcularSubtotal(t *testing.T) {
-	catalogo := map[string]ProductoMinimo{
-		"PUL-001": {ID: "PUL-001", PrecioCentavos: 1250, Stock: 5, Activo: true},
-		"COL-001": {ID: "COL-001", PrecioCentavos: 2000, Stock: 3, Activo: true},
-	}
-	items := []Item{{ProductoID: "PUL-001", Cantidad: 2}, {ProductoID: "COL-001", Cantidad: 1}}
-	got, err := CalcularSubtotal(items, catalogo)
+	"makikuna-ecommerce-go/internal/carrito"
+	"makikuna-ecommerce-go/internal/errores"
+	"makikuna-ecommerce-go/internal/producto"
+)
+
+func TestCalcularSubtotalConDescuento(t *testing.T) {
+	p, _ := producto.NewProducto("P001", "Pulsera", producto.Pulsera, 1000, 5)
+	items := []carrito.ItemCarrito{{Producto: p, Cantidad: 2}}
+
+	got, err := carrito.CalcularSubtotal(items, carrito.DescuentoPorcentaje{Porcentaje: 10})
 	if err != nil {
-		t.Fatalf("no se esperaba error: %v", err)
+		t.Fatalf("error inesperado: %v", err)
 	}
-	if want := int64(4500); got != want {
-		t.Fatalf("subtotal = %d, se esperaba %d", got, want)
+	want := 1800 // 1000 * 0.9 * 2
+	if got != want {
+		t.Errorf("subtotal = %d; want %d", got, want)
 	}
 }
 
-func TestCalcularSubtotalRechazaStockInsuficiente(t *testing.T) {
-	catalogo := map[string]ProductoMinimo{
-		"PUL-001": {ID: "PUL-001", PrecioCentavos: 1250, Stock: 1, Activo: true},
-	}
-	_, err := CalcularSubtotal([]Item{{ProductoID: "PUL-001", Cantidad: 2}}, catalogo)
-	if err == nil {
-		t.Fatal("se esperaba un error por stock insuficiente")
+func TestCalcularSubtotalStockInsuficiente(t *testing.T) {
+	p, _ := producto.NewProducto("P001", "Pulsera", producto.Pulsera, 1000, 1)
+	items := []carrito.ItemCarrito{{Producto: p, Cantidad: 5}}
+
+	_, err := carrito.CalcularSubtotal(items, carrito.SinDescuento{})
+	if !errors.Is(err, errores.ErrStockInsuficiente) {
+		t.Errorf("se esperaba ErrStockInsuficiente, se obtuvo: %v", err)
 	}
 }
