@@ -1,36 +1,38 @@
 package carrito
 
-import "fmt"
+import (
+	"fmt"
 
-// ProductoMinimo contiene los datos necesarios para calcular el carrito.
-type ProductoMinimo struct {
-	ID             string
-	PrecioCentavos int64
-	Stock          int
-	Activo         bool
+	"makikuna-ecommerce-go/internal/errores"
+	"makikuna-ecommerce-go/internal/producto"
+)
+
+type ItemCarrito struct {
+	Producto producto.Producto
+	Cantidad int
 }
 
-type Item struct {
-	ProductoID string
-	Cantidad   int
-}
+// CalcularSubtotal recorre los ítems y valida reglas del negocio.
+// COMPLEJIDAD: O(n) por el ciclo for. Valida activo, cantidad y stock.
+// Usa centavos (int) para evitar errores de precisión con float.
+func CalcularSubtotal(items []ItemCarrito, estrategia EstrategiaDescuento) (int, error) {
+	if len(items) == 0 {
+		return 0, errores.ErrorValidacion{Campo: "items", Mensaje: "el carrito está vacío"}
+	}
 
-// CalcularSubtotal valida cada artículo y devuelve el subtotal en centavos.
-// No modifica los datos recibidos ni accede a servicios externos.
-func CalcularSubtotal(items []Item, catalogo map[string]ProductoMinimo) (int64, error) {
-	var subtotal int64
+	subtotal := 0
 	for _, item := range items {
-		producto, existe := catalogo[item.ProductoID]
-		if !existe {
-			return 0, fmt.Errorf("producto %s no encontrado", item.ProductoID)
+		if !item.Producto.Activo() {
+			return 0, fmt.Errorf("producto %s inactivo: %w", item.Producto.ID(), errores.ErrProductoNoEncontrado)
 		}
-		if !producto.Activo || item.Cantidad <= 0 {
-			return 0, fmt.Errorf("producto o cantidad no válidos")
+		if item.Cantidad <= 0 {
+			return 0, errores.ErrorValidacion{Campo: "cantidad", Mensaje: "debe ser mayor a cero"}
 		}
-		if item.Cantidad > producto.Stock {
-			return 0, fmt.Errorf("stock insuficiente para %s", item.ProductoID)
+		if item.Producto.Stock() < item.Cantidad {
+			return 0, fmt.Errorf("%w: producto %s, solicitado %d, disponible %d", errores.ErrStockInsuficiente, item.Producto.ID(), item.Cantidad, item.Producto.Stock())
 		}
-		subtotal += producto.PrecioCentavos * int64(item.Cantidad)
+		precioConDescuento := estrategia.Aplicar(item.Producto.PrecioCentavos())
+		subtotal += precioConDescuento * item.Cantidad
 	}
 	return subtotal, nil
 }

@@ -1,12 +1,21 @@
-package pedido
+package pedido_test
 
-import "testing"
+import (
+	"errors"
+	"testing"
+
+	"makikuna-ecommerce-go/internal/errores"
+	"makikuna-ecommerce-go/internal/pedido"
+)
 
 func TestPuedeCambiarEstado(t *testing.T) {
-	if !PuedeCambiarEstado(Pendiente, Pagado) {
-		t.Fatal("pendiente -> pagado debería estar permitido")
+	err := pedido.PuedeCambiarEstado(pedido.Pendiente, pedido.Pagado)
+	if err != nil {
+		t.Errorf("Se esperaba transición válida, dio error: %v", err)
 	}
-	if PuedeCambiarEstado(Entregado, Pendiente) {
-		t.Fatal("entregado -> pendiente no debería estar permitido")
+
+	err = pedido.PuedeCambiarEstado(pedido.Entregado, pedido.Pendiente)
+	if !errors.Is(err, errores.ErrTransicionInvalida) {
+		t.Errorf("Se esperaba ErrTransicionInvalida, se obtuvo: %v", err)
 	}
 }
