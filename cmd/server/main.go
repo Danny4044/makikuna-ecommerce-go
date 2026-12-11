@@ -2,60 +2,121 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log"
 	"net/http"
+	"sync"
 
 	"makikuna-ecommerce-go/internal/carrito"
-	"makikuna-ecommerce-go/internal/errores"
 	"makikuna-ecommerce-go/internal/notificacion"
 	"makikuna-ecommerce-go/internal/pago"
+	"makikuna-ecommerce-go/internal/pedido"
 	"makikuna-ecommerce-go/internal/producto"
 )
 
+var (
+	repo = producto.NewRepositorioMemoria()
+	mu   sync.Mutex // Mutex para evitar conflictos de concurrencia (Unidad 4)
+)
+
 func main() {
-	repo := producto.NewRepositorioMemoria()
+	// Cargar datos iniciales de prueba
+	p1, _ := producto.NewProducto("P001", "Pulsera de acero trenzada", producto.Pulsera, 2550, 10)
+	c1, _ := producto.NewProducto("C001", "Collar de cuero negro", producto.Collar, 4000, 5)
+	_ = repo.Guardar(p1)
+	_ = repo.Guardar(c1)
 
-	pulsera, _ := producto.NewProducto("P001", "Pulsera de acero trenzada", producto.Pulsera, 2550, 10)
-	collar, _ := producto.NewProducto("C001", "Collar de cuero negro", producto.Collar, 4000, 5)
-	_ = repo.Guardar(pulsera)
-	_ = repo.Guardar(collar)
+	mux := http.NewServeMux()
 
-	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "MAKIKUNA API: disponible")
+	// 1. Health Check (Verificar que el servidor esté vivo)
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("MAKIKUNA API: disponible"))
 	})
 
-	// Endpoint de demostración: calcula subtotal con descuento del 10%.
-	http.HandleFunc("/carrito/demo", func(w http.ResponseWriter, r *http.Request) {
-		items := []carrito.ItemCarrito{
-			{Producto: pulsera, Cantidad: 2},
-			{Producto: collar, Cantidad: 1},
-		}
-		subtotal, err := carrito.CalcularSubtotal(items, carrito.DescuentoPorcentaje{Porcentaje: 10})
+	// 2. Listar todos los productos
+	mux.HandleFunc("GET /productos", func(w http.ResponseWriter, r *http.Request) {
+		lista, _ := repo.Listar()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(lista)
+	})
+
+	// 3. Obtener un producto por ID
+	mux.HandleFunc("GET /productos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		p, err := repo.BuscarPorID(id)
 		if err != nil {
-			if errors.Is(err, errores.ErrStockInsuficiente) {
-				http.Error(w, err.Error(), http.StatusConflict)
-				return
-			}
+			http.Error(w, "Producto no encontrado", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(p)
+	})
+
+	// 4. Crear un nuevo producto (POST)
+	mux.HandleFunc("POST /productos", func(w http.ResponseWriter, r *http.Request) {
+		var nuevoProd struct {
+			ID, Nombre, Categoria string
+			Precio, Stock         int
+		}
+		if err := json.NewDecoder(r.Body).Decode(&nuevoProd); err != nil {
+			http.Error(w, "JSON inválido", http.StatusBadRequest)
+			return
+		}
+		p, err := producto.NewProducto(nuevoProd.ID, nuevoProd.Nombre, producto.Categoria(nuevoProd.Categoria), nuevoProd.Precio, nuevoProd.Stock)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]int{"subtotalCentavos": subtotal})
+		mu.Lock()
+		repo.Guardar(p)
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(p)
 	})
 
-	// Endpoint de demostración: pago simulado + notificación.
-	http.HandleFunc("/pago/demo", func(w http.ResponseWriter, r *http.Request) {
+	// 5. Calcular carrito con descuento
+	mux.HandleFunc("POST /carrito/calcular", func(w http.ResponseWriter, r *http.Request) {
+		items := []carrito.ItemCarrito{
+			{Producto: p1, Cantidad: 2},
+			{Producto: c1, Cantidad: 1},
+		}
+		subtotal, err := carrito.CalcularSubtotal(items, carrito.DescuentoPorcentaje{Porcentaje: 10})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]int{"subtotalCentavos": subtotal})
+	})
+
+	// 6. Procesar un pago
+	mux.HandleFunc("POST /pagos", func(w http.ResponseWriter, r *http.Request) {
 		procesador := pago.ProcesadorSimulado{}
-		notificador := notificacion.NotificadorConsola{}
 		if err := procesador.Cobrar(5000, "tok_demo"); err != nil {
 			http.Error(w, err.Error(), http.StatusPaymentRequired)
 			return
 		}
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(map[string]string{"status": "Pagado Exitosamente"})
+	})
+
+	// 7. Enviar notificación
+	mux.HandleFunc("POST /notificaciones", func(w http.ResponseWriter, r *http.Request) {
+		notificador := notificacion.NotificadorConsola{}
 		_ = notificador.Enviar("cliente@makikuna.com", "Pedido confirmado")
-		fmt.Fprint(w, "Pago y notificación OK")
+		json.NewEncoder(w).Encode(map[string]string{"status": "Notificación enviada"})
+	})
+
+	// 8. Consultar estado de pedido (Usa la lógica de tu Autónomo 2)
+	mux.HandleFunc("GET /pedidos/validar", func(w http.ResponseWriter, r *http.Request) {
+		// Validamos si se puede pasar de "pendiente" a "pagado"
+		err := pedido.PuedeCambiarEstado(pedido.Pendiente, pedido.Pagado)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]string{"status": "Transición válida", "detalle": "De pendiente a pagado"})
 	})
 
 	log.Println("MAKIKUNA API escuchando en :8080")
-	log.Fatal(http.ListenAndServe(":8080", nil))
+	log.Fatal(http.ListenAndServe(":8080", mux))
 }

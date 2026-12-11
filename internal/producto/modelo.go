@@ -1,6 +1,7 @@
 package producto
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"makikuna-ecommerce-go/internal/errores"
@@ -67,4 +68,24 @@ func (p Producto) DescontarStock(cantidad int) (Producto, error) {
 func (p *Producto) Desactivar() error {
 	p.activo = false
 	return nil
+}
+
+// MarshalJSON permite que el producto se convierta a JSON
+// sin romper la encapsulación de sus campos privados.
+func (p Producto) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		ID             string    `json:"id"`
+		Nombre         string    `json:"nombre"`
+		Categoria      Categoria `json:"categoria"`
+		PrecioCentavos int       `json:"precio_centavos"`
+		Stock          int       `json:"stock"`
+		Activo         bool      `json:"activo"`
+	}{
+		ID:             p.id,
+		Nombre:         p.nombre,
+		Categoria:      p.categoria,
+		PrecioCentavos: p.precioCentavos,
+		Stock:          p.stock,
+		Activo:         p.activo,
+	})
 }
