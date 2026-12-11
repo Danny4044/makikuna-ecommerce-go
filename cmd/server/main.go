@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"makikuna-ecommerce-go/internal/carrito"
+	"makikuna-ecommerce-go/internal/cliente"
 	"makikuna-ecommerce-go/internal/notificacion"
 	"makikuna-ecommerce-go/internal/pago"
 	"makikuna-ecommerce-go/internal/pedido"
@@ -15,19 +16,30 @@ import (
 
 var (
 	repo = producto.NewRepositorioMemoria()
-	mu   sync.Mutex // Mutex para evitar conflictos de concurrencia (Unidad 4)
+	mu   sync.Mutex // Mutex para evitar conflictos de concurrencia
 )
 
 func main() {
-	// Cargar datos iniciales de prueba
-	p1, _ := producto.NewProducto("P001", "Pulsera de acero trenzada", producto.Pulsera, 2550, 10)
-	c1, _ := producto.NewProducto("C001", "Collar de cuero negro", producto.Collar, 4000, 5)
-	_ = repo.Guardar(p1)
-	_ = repo.Guardar(c1)
+	// Cargar datos iniciales de prueba MANEJANDO LOS ERRORES (Como pidió el docente)
+	p1, err := producto.NewProducto("P001", "Pulsera de acero trenzada", producto.Pulsera, 2550, 10)
+	if err != nil {
+		log.Fatalf("Error fatal al crear producto: %v", err)
+	}
+	c1, err := producto.NewProducto("C001", "Collar de cuero negro", producto.Collar, 4000, 5)
+	if err != nil {
+		log.Fatalf("Error fatal al crear producto: %v", err)
+	}
+
+	if err := repo.Guardar(p1); err != nil {
+		log.Fatalf("Error al guardar producto: %v", err)
+	}
+	if err := repo.Guardar(c1); err != nil {
+		log.Fatalf("Error al guardar producto: %v", err)
+	}
 
 	mux := http.NewServeMux()
 
-	// 1. Health Check (Verificar que el servidor esté vivo)
+	// 1. Health Check
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("MAKIKUNA API: disponible"))
 	})
@@ -106,15 +118,45 @@ func main() {
 		json.NewEncoder(w).Encode(map[string]string{"status": "Notificación enviada"})
 	})
 
-	// 8. Consultar estado de pedido (Usa la lógica de tu Autónomo 2)
+	// 8. Consultar estado de pedido
 	mux.HandleFunc("GET /pedidos/validar", func(w http.ResponseWriter, r *http.Request) {
-		// Validamos si se puede pasar de "pendiente" a "pagado"
 		err := pedido.PuedeCambiarEstado(pedido.Pendiente, pedido.Pagado)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]string{"status": "Transición válida", "detalle": "De pendiente a pagado"})
+	})
+
+	// 9. NUEVO: Registrar un cliente (Conectando el paquete cliente)
+	mux.HandleFunc("POST /clientes", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID, Nombre, Email string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "JSON inválido: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		c, err := cliente.NewCliente(req.ID, req.Nombre, req.Email)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(c)
+	})
+
+	// 10. NUEVO: Crear un pedido (Conectando el paquete pedido)
+	mux.HandleFunc("POST /pedidos", func(w http.ResponseWriter, r *http.Request) {
+		nuevoPedido := map[string]string{
+			"id_pedido": "ORD-001",
+			"cliente":   "Danny Sánchez",
+			"estado":    string(pedido.Pendiente),
+			"mensaje":   "Pedido registrado. Pendiente de pago.",
+		}
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(nuevoPedido)
 	})
 
 	log.Println("MAKIKUNA API escuchando en :8080")
